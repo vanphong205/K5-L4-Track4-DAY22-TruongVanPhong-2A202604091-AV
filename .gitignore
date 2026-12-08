@@ -33,3 +33,5 @@ __pycache__/
 # committed real RGB-D sample (CC BY 4.0)
 !src/robot/tum_sample/
 !src/robot/tum_sample/**
+
+my-docs/

@@ -108,8 +108,58 @@ def ransac_ground(xyz, iters: int = 100, dist: float = 0.15, seed=1, max_range: 
     Returns:
         dict ``{normal [a, b, c], d, inliers (count of best RANSAC plane), candidates (m), height (n,) float32}``.
     """
-    # TODO 2: write your code here (see README).
-    raise NotImplementedError("TODO 2")
+    p = np.asarray(xyz, dtype=np.float32).reshape(-1, 3)
+    pd = p.astype(np.float64)
+    near = np.nonzero(pd[:, 0] ** 2 + pd[:, 1] ** 2 <= max_range * max_range)[0]
+    stride = max(1, len(near) // sample)
+    cand = pd[near[::stride]] if len(near) else np.zeros((0, 3), dtype=np.float64)
+    m = len(cand)
+    cx, cy, cz = cand[:, 0], cand[:, 1], cand[:, 2]
+    rng = np.random.default_rng(seed)
+    best, best_count = None, -1
+    if m >= 3 and iters > 0:
+        idx = rng.integers(0, m, size=(iters, 3))
+        i0, i1, i2 = idx[:, 0], idx[:, 1], idx[:, 2]
+        distinct = (i0 != i1) & (i1 != i2) & (i0 != i2)
+        if np.any(distinct):
+            i0, i1, i2 = i0[distinct], i1[distinct], i2[distinct]
+            u = cand[i1] - cand[i0]
+            v = cand[i2] - cand[i0]
+            nrm = np.cross(u, v)
+            L = np.linalg.norm(nrm, axis=1)
+            ok = L >= 1e-9
+            if np.any(ok):
+                nrm = nrm[ok] / L[ok, None]
+                i0_ok = i0[ok]
+                flip = nrm[:, 2] < 0
+                if np.any(flip):
+                    nrm[flip] = -nrm[flip]
+                steep_ok = nrm[:, 2] >= min_normal_z
+                if np.any(steep_ok):
+                    nrm = nrm[steep_ok]
+                    i0_ok = i0_ok[steep_ok]
+                    ds = -np.einsum("ij,ij->i", nrm, cand[i0_ok])
+                    counts = np.count_nonzero(np.abs(nrm @ cand.T + ds[:, None]) <= dist, axis=1)
+                    bi = int(np.argmax(counts))
+                    best_count = int(counts[bi])
+                    best = (float(nrm[bi, 0]), float(nrm[bi, 1]), float(nrm[bi, 2]), float(ds[bi]))
+    if best is None:
+        z0 = float(np.percentile(cz, 5)) if m else 0.0
+        best, best_count = (0.0, 0.0, 1.0, -z0), 0
+    a, b, c, d = best
+    inl = np.abs(a * cx + b * cy + c * cz + d) <= dist
+    n_inl = int(np.count_nonzero(inl))
+    if n_inl >= 3:
+        A = np.column_stack([cx[inl], cy[inl], np.ones(n_inl, dtype=np.float64)])
+        sol, _, rank, _ = np.linalg.lstsq(A, cz[inl], rcond=None)
+        if rank == 3:
+            pp, qq, rr = float(sol[0]), float(sol[1]), float(sol[2])
+            L = math.sqrt(pp * pp + qq * qq + 1.0)
+            na, nb, nc = -pp / L, -qq / L, 1.0 / L
+            if nc >= min_normal_z:
+                a, b, c, d = na, nb, nc, -rr / L
+    height = (a * pd[:, 0] + b * pd[:, 1] + c * pd[:, 2] + d).astype(np.float32)
+    return {"normal": [a, b, c], "d": float(d), "inliers": int(best_count), "candidates": int(m), "height": height}
 
 
 def plane_z(g, x, y):
